@@ -640,18 +640,34 @@ function Game({ s }) {
     pending.current = slot;
     send({ t: 'draw', from });
   };
-  const arrange = (kind) => {
+  const buildArrange = (kind) => {
     const { melds, rest } = kind === 'seri' ? findMelds(s.hand, okey) : findPairs(s.hand, okey);
     // Perlere girmeyenler: okey sonda, diğerleri renk ve sayıya göre; seride her renk ayrı grup.
     const val = (t) => (isJoker(t, okey) ? 999 : t.fake ? okey.c * 100 + okey.n : t.c * 100 + t.n);
     const sorted = [...rest].sort((a, b) => val(a) - val(b));
     const byColor = kind === 'seri' ? Object.values(Object.groupBy(sorted, (t) => Math.floor(val(t) / 100))) : [];
+    return kind === 'seri' ? placeGroups([...melds, ...byColor], []) : placeGroups(melds, sorted);
+  };
+  const arrange = (kind, quiet = false) => {
     setDropped(null);
     setSelected(null);
     clearBad();
-    sfx.arrange();
-    saveLayout(kind === 'seri' ? placeGroups([...melds, ...byColor], []) : placeGroups(melds, sorted));
+    if (!quiet) sfx.arrange();
+    saveLayout(buildArrange(kind));
   };
+  // Yerimize oynayan bot elimize göre seri ya da çift dizilimini seçer (yalnızca kendi elini görür).
+  const botArrangeKey = useRef('');
+  const handSig = `${s.handNo}:${meAway}:${s.hand.map((t) => t.id).sort((a, b) => a - b).join(',')}`;
+  useEffect(() => {
+    if (!playing || !meAway || !s.hand.length || botArrangeKey.current === handSig) return;
+    botArrangeKey.current = handSig;
+    const seriCover = findMelds(s.hand, okey).melds.reduce((n, m) => n + m.length, 0);
+    const ciftMelds = findPairs(s.hand, okey).melds;
+    const ciftCover = ciftMelds.length * 2;
+    const kind = ciftMelds.length >= 5 && ciftCover > seriCover ? 'cift' : 'seri';
+    const next = buildArrange(kind);
+    if (!sameLayout(layout, next)) arrange(kind, true);
+  }, [playing, meAway, handSig]);
 
   const onDragStart = ({ active }) => {
     sfx.pick();
@@ -690,7 +706,8 @@ function Game({ s }) {
   };
 
   let status = '';
-  if (canDraw) status = 'Sıra sende! Ortadaki ya da senden önceki oyuncunun attığı taşı ıstakana sürükle. İstemezsen doğrudan atma alanına bırak.';
+  if (meAway && playing) status = 'Yerine bot oynuyor. İstediğin an geri dönebilirsin.';
+  else if (canDraw) status = 'Sıra sende! Ortadaki ya da senden önceki oyuncunun attığı taşı ıstakana sürükle. İstemezsen doğrudan atma alanına bırak.';
   else if (canDiscard) status = 'Atacağın taşı parlayan alana sürükle. Elin bittiyse ortadaki göstergeye bırak.';
   else if (playing) status = `Sıra ${s.seats[g.turn]?.name} oyuncusunda.`;
   if (s.paused) status = 'Oyun durduruldu.';
@@ -741,15 +758,6 @@ function Game({ s }) {
           <AnimatePresence>{s.phase !== 'playing' && g.result && <Result key={`r${s.handNo}`} s={s} okey={okey} delay={fx ? FX_TOTAL : 0} />}</AnimatePresence>
         </div>
 
-        <AnimatePresence>
-          {playing && meAway && (
-            <motion.div className="away-bar" role="status" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
-              <span>Yerine bot oynuyor{awaySeconds != null ? ` (${Math.floor(awaySeconds / 60)}:${String(awaySeconds % 60).padStart(2, '0')})` : ''}.</span>
-              <button type="button" className="bubble-btn small teal" onClick={() => send({ t: 'back' })}>Geri dön</button>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
         <div className="status" aria-live="polite">
           <AnimatePresence mode="wait" initial={false}>
             <motion.span key={status} className={`status-text${myTurn ? ' mine' : ''}`}
@@ -772,20 +780,32 @@ function Game({ s }) {
               <span className="round-icon" aria-hidden="true"><i>2</i><i>2</i></span>
             </button>
           </div>
-          <div ref={rackRef} className={`rack${drag?.source && canDraw ? ' receiving' : ''}`} role="group" aria-label="Istakan">
-            {slots.map((t, i) => (
-              <Slot key={i} i={i} focusable={sel !== null} onClick={() => { if (sel !== null) { clearBad(); saveLayout(dropAt(layout, sel, i, isPer)); setSelected(null); } }}>
-                {t && (
-                  <RackTile key={`${s.handNo}-${t.id}`} tile={t} okey={okey} handNo={s.handNo} selected={sel === t.id} hidden={drag?.id === t.id}
-                    bad={badTiles.has(t.id)}
-                    instant={dropped === t.id} arrived={arrivedId === t.id}
-                    dealDelay={dealing ? DEAL_START + order.indexOf(t.id) * DEAL_STEP : null} deckRef={deckRef}
-                    onClick={() => setSelected(sel === t.id ? null : t.id)}
-                    flip={flipOf(t.id)} onFlip={() => nextFlip(t.id)}
-                    onMenu={(e) => openMenu(t, e)} />
-                )}
-              </Slot>
-            ))}
+          <div className={`rack-wrap${playing && meAway ? ' away' : ''}`}>
+            <div ref={rackRef} className={`rack${drag?.source && canDraw ? ' receiving' : ''}`} role="group" aria-label="Istakan" inert={playing && meAway ? true : undefined}>
+              {slots.map((t, i) => (
+                <Slot key={i} i={i} focusable={sel !== null} onClick={() => { if (sel !== null) { clearBad(); saveLayout(dropAt(layout, sel, i, isPer)); setSelected(null); } }}>
+                  {t && (
+                    <RackTile key={`${s.handNo}-${t.id}`} tile={t} okey={okey} handNo={s.handNo} selected={sel === t.id} hidden={drag?.id === t.id}
+                      bad={badTiles.has(t.id)}
+                      instant={dropped === t.id} arrived={arrivedId === t.id}
+                      dealDelay={dealing ? DEAL_START + order.indexOf(t.id) * DEAL_STEP : null} deckRef={deckRef}
+                      onClick={() => setSelected(sel === t.id ? null : t.id)}
+                      flip={flipOf(t.id)} onFlip={() => nextFlip(t.id)}
+                      onMenu={(e) => openMenu(t, e)} />
+                  )}
+                </Slot>
+              ))}
+            </div>
+            <AnimatePresence>
+              {playing && meAway && (
+                <motion.div className="away-overlay" role="status" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                  <div className="away-bar">
+                    <span>Yerine bot oynuyor{awaySeconds != null ? ` (${Math.floor(awaySeconds / 60)}:${String(awaySeconds % 60).padStart(2, '0')})` : ''}</span>
+                    <button type="button" className="bubble-btn small teal" onClick={() => send({ t: 'back' })}>Geri dön</button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
 
