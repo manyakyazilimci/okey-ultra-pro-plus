@@ -93,3 +93,25 @@ export function dropAt(layout, id, target, isPer = () => false) {
   next[occupant] = nearestFree(next, target, Number(occupant));
   return next;
 }
+
+// Bitiş denemesi başarısız olunca ıstakadaki hatalı perlere ait taş kimliklerini döndürür.
+export function invalidMeldTileIds(slots, finishTileId, isPer, isPair) {
+  const groups = [];
+  for (let r = 0; r < SLOTS / COLS; r++) {
+    let run = [];
+    for (let c = 0; c < COLS; c++) {
+      const t = slots[r * COLS + c];
+      if (t && t.id !== finishTileId) run.push(t);
+      else if (run.length) { groups.push(run); run = []; }
+    }
+    if (run.length) groups.push(run);
+  }
+  const pairGroups = groups.filter((g) => g.length === 2).length;
+  const checkPairs = pairGroups >= 4 && groups.every((g) => g.length <= 2);
+  const bad = new Set();
+  for (const g of groups) {
+    const valid = checkPairs ? g.length === 2 && isPair(g) : g.length >= 3 && isPer(g.map((t) => t.id));
+    if (!valid) g.forEach((t) => bad.add(t.id));
+  }
+  return bad;
+}

@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, animate } from 'motion/react';
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, useDraggable, useDroppable, pointerWithin, rectIntersection } from '@dnd-kit/core';
-import { isJoker, findMelds, findPairs, winType } from '../shared/okey.js';
-import { send, leave } from './net.js';
+import { isJoker, findMelds, findPairs, winType, sameValue } from '../shared/okey.js';
+import { send, leave, notify } from './net.js';
 import { TURN_CHOICES, turnLabel } from './prefs.js';
-import { SLOTS, COLS, randomLayout, placeGroups, dropAt } from './rack.js';
+import { SLOTS, COLS, randomLayout, placeGroups, dropAt, invalidMeldTileIds } from './rack.js';
 import { sfx, useMuted, toggleMuted } from './sound.js';
 
 const RENK = ['Sarı', 'Mavi', 'Siyah', 'Kırmızı'];
@@ -93,10 +93,10 @@ export default function Table({ net }) {
 
 // ---------------- Üst çubuk ve kalkış onayı ----------------
 
-// Üst çubuk: ses, (oyun sürerken) durdur ve masadan kalk simge düğmeleri. Durdur ve kalk önce onay sorar.
-function TopBar({ inGame, canPause }) {
-  const [asking, setAsking] = useState(null); // 'leave' | 'pause'
-  const openers = { leave: useRef(null), pause: useRef(null) };
+// Üst çubuk: ses, (oyun sürerken) bota bırak/geri dön, durdur, (kurucu) lobiye dön ve masadan kalk simge düğmeleri.
+function TopBar({ inGame, canPause, isHost, meAway, awayLeft }) {
+  const [asking, setAsking] = useState(null); // 'leave' | 'pause' | 'away' | 'lobby'
+  const openers = { leave: useRef(null), pause: useRef(null), away: useRef(null), lobby: useRef(null) };
   const close = () => { const k = asking; setAsking(null); openers[k]?.current?.focus(); };
   const dialogs = {
     leave: {
@@ -112,11 +112,46 @@ function TopBar({ inGame, canPause }) {
       confirm: 'Evet, durdur', cancel: 'Vazgeç', tone: 'primary',
       onConfirm: () => { send({ t: 'pause' }); setAsking(null); },
     },
+    away: {
+      title: 'Yerini bota bırakmak istiyor musun?',
+      text: `En fazla 5 dakika boyunca senin yerine bot oynar. İstediğin zaman geri dönebilirsin. Bu elde kalan hakkın: ${awayLeft}.`,
+      confirm: 'Bota bırak', cancel: 'Vazgeç', tone: 'primary',
+      onConfirm: () => { send({ t: 'away' }); setAsking(null); },
+    },
+    lobby: {
+      title: 'Masayı lobiye döndürmek istiyor musun?',
+      text: 'Mevcut el sonlandırılır, tüm puanlar sıfırlanır ve oyuncular bekleme ekranına döner.',
+      confirm: 'Lobiye dön', cancel: 'Vazgeç', tone: 'danger',
+      onConfirm: () => { send({ t: 'lobby' }); setAsking(null); },
+    },
   };
   return (
     <header className="topbar">
       <span className="brand small">OKEY ULTRA PRO<span className="plus">+</span></span>
       <SoundButton />
+      <AnimatePresence initial={false}>
+        {inGame && (meAway ? (
+          <motion.button key="geri" ref={openers.away} type="button" className="icon-btn back-btn" onClick={() => send({ t: 'back' })}
+            aria-label="Geri dön" title="Geri dön (botu durdur)"
+            initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.6 }} transition={SPRING}>
+            <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 14L4 9l5-5" />
+              <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+            </svg>
+          </motion.button>
+        ) : (
+          <motion.button key="bot" ref={openers.away} type="button" className="icon-btn away" disabled={awayLeft <= 0} onClick={() => setAsking('away')}
+            aria-label="Yerini bota bırak" title={awayLeft > 0 ? `Yerini bota bırak (kalan hak: ${awayLeft})` : 'Bu elde bota bırakma hakkın kalmadı'}
+            initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.6 }} transition={SPRING}>
+            <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="4" y="8" width="16" height="12" rx="3" />
+              <path d="M12 8V4M9 4h6" />
+              <circle cx="9.2" cy="14" r="1.2" fill="currentColor" stroke="none" />
+              <circle cx="14.8" cy="14" r="1.2" fill="currentColor" stroke="none" />
+            </svg>
+          </motion.button>
+        ))}
+      </AnimatePresence>
       <AnimatePresence initial={false}>
         {canPause && (
           <motion.button key="dur" ref={openers.pause} type="button" className="icon-btn pause" onClick={() => setAsking('pause')}
@@ -125,6 +160,20 @@ function TopBar({ inGame, canPause }) {
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
               <rect x="6" y="5" width="4.2" height="14" rx="1.4" fill="currentColor" />
               <rect x="13.8" y="5" width="4.2" height="14" rx="1.4" fill="currentColor" />
+            </svg>
+          </motion.button>
+        )}
+      </AnimatePresence>
+      <AnimatePresence initial={false}>
+        {inGame && isHost && (
+          <motion.button key="lobi" ref={openers.lobby} type="button" className="icon-btn lobby" onClick={() => setAsking('lobby')}
+            aria-label="Lobiye dön" title="Oyunu bitir ve lobiye dön"
+            initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.6 }} transition={SPRING}>
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+              <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+              <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+              <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
             </svg>
           </motion.button>
         )}
@@ -507,9 +556,15 @@ function Game({ s }) {
   const [selected, setSelected] = useState(null);
   const [drag, setDrag] = useState(null); // { id } ıstakadan, { source } ortadan/atılandan
   const [dropped, setDropped] = useState(null); // elle bırakılan taş: yerine uçarak dönmesin
+  const [badTiles, setBadTiles] = useState(() => new Set());
+  const badTimer = useRef(null);
   const byId = useMemo(() => new Map(s.hand.map((t) => [t.id, t])), [s.hand]);
   const sel = byId.has(selected) ? selected : null;
   const secondsLeft = useCountdown(g.remainingMs, g.last?.seq ?? g.turn);
+  const meSeat = me >= 0 ? s.seats[me] : null;
+  const meAway = !!meSeat?.away;
+  const awayLeft = meSeat?.awayLeft ?? 0;
+  const awaySeconds = useCountdown(meAway ? meSeat?.awayMs : null, `${s.handNo}-${meAway}`);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const takeTop = g.takeFrom != null ? s.seats[g.takeFrom]?.discards.at(-1) : null;
   const deckRef = useRef(null);
@@ -523,6 +578,14 @@ function Game({ s }) {
     setMenu({ tile, x: byMouse ? e.clientX : r.left + r.width / 2, y: byMouse ? e.clientY : r.top, opener: e.currentTarget });
   };
   useEffect(() => setMenu(null), [s.handNo, s.phase, !!s.paused]);
+  useEffect(() => {
+    clearTimeout(badTimer.current);
+    setBadTiles(new Set());
+  }, [s.handNo, s.phase]);
+  useEffect(() => () => clearTimeout(badTimer.current), []);
+  const clearBad = () => {
+    if (badTiles.size) { clearTimeout(badTimer.current); setBadTiles(new Set()); }
+  };
   const feltRef = useRef(null);
   const rackRef = useRef(null);
   const fx = useFinishFx(s);
@@ -541,13 +604,39 @@ function Game({ s }) {
   const posOf = (i) => POS[(i - me + 4) % 4];
   // Istakadaki bitişik öbek bir (ya da art arda birkaç) geçerli per mi? Okey joker sayılır.
   const isPer = (ids) => findMelds(ids.map((id) => byId.get(id)), okey).rest.length === 0;
+  const isPair = (group) => group.length === 2 && (isJoker(group[0], okey) || isJoker(group[1], okey) || sameValue(group[0], group[1], okey));
   isPerRef.current = isPer;
 
+  const slots = Array.from({ length: SLOTS }, () => null);
+  for (const t of s.hand) slots[layout[t.id]] = t;
+  const order = [...s.hand].sort((a, b) => layout[a.id] - layout[b.id]).map((t) => t.id);
+
   const play = (id, finish) => {
+    if (finish) {
+      const rest = s.hand.filter((t) => t.id !== id);
+      if (!winType(rest, okey)) {
+        const bad = invalidMeldTileIds(slots, id, isPer, isPair);
+        setBadTiles(bad);
+        clearTimeout(badTimer.current);
+        badTimer.current = setTimeout(() => setBadTiles(new Set()), 3500);
+        sfx.lose();
+        notify('Elin bitmeye uygun değil. Kırmızı parlayan perleri kontrol et.', 'OKEY-OYN-003');
+        setSelected(null);
+        return;
+      }
+    }
+    clearBad();
     send({ t: finish ? 'finish' : 'discard', tileId: id });
     setSelected(null);
   };
+  const warnBlocked = (kind) => {
+    if (!playing) return;
+    if (!myTurn) notify('Sıra sende değil.');
+    else if (kind === 'draw') notify('Önce bir taş atmalısın.');
+    else notify('Önce bir taş çekmelisin.');
+  };
   const draw = (from, slot = null) => {
+    if (!canDraw) return warnBlocked('draw');
     pending.current = slot;
     send({ t: 'draw', from });
   };
@@ -559,6 +648,7 @@ function Game({ s }) {
     const byColor = kind === 'seri' ? Object.values(Object.groupBy(sorted, (t) => Math.floor(val(t) / 100))) : [];
     setDropped(null);
     setSelected(null);
+    clearBad();
     sfx.arrange();
     saveLayout(kind === 'seri' ? placeGroups([...melds, ...byColor], []) : placeGroups(melds, sorted));
   };
@@ -574,20 +664,30 @@ function Game({ s }) {
     setDrag(null);
     const target = over ? String(over.id) : '';
     if (d.source) {
-      if (target.startsWith('slot-') && canDraw) draw(d.source, Number(target.slice(5)));
+      if (target.startsWith('slot-')) {
+        if (canDraw) draw(d.source, Number(target.slice(5)));
+        else warnBlocked('draw');
+      }
       // Gelen taşı ıstakaya koymadan doğrudan at.
-      else if (target === 'discard' && canDraw) send({ t: 'drawDiscard', from: d.source });
+      else if (target === 'discard') {
+        if (canDraw) send({ t: 'drawDiscard', from: d.source });
+        else warnBlocked('draw');
+      }
       return;
     }
     setDropped(d.id);
-    if (target.startsWith('slot-')) { sfx.place(); saveLayout(dropAt(layout, d.id, Number(target.slice(5)), isPer)); }
-    else if (target === 'discard' && canDiscard) play(d.id, false);
-    else if (target === 'finish' && canDiscard) play(d.id, true);
+    if (target.startsWith('slot-')) {
+      sfx.place();
+      clearBad();
+      saveLayout(dropAt(layout, d.id, Number(target.slice(5)), isPer));
+    } else if (target === 'discard') {
+      if (canDiscard) play(d.id, false);
+      else warnBlocked('discard');
+    } else if (target === 'finish') {
+      if (canDiscard) play(d.id, true);
+      else warnBlocked('discard');
+    }
   };
-
-  const slots = Array.from({ length: SLOTS }, () => null);
-  for (const t of s.hand) slots[layout[t.id]] = t;
-  const order = [...s.hand].sort((a, b) => layout[a.id] - layout[b.id]).map((t) => t.id);
 
   let status = '';
   if (canDraw) status = 'Sıra sende! Ortadaki ya da senden önceki oyuncunun attığı taşı ıstakana sürükle. İstemezsen doğrudan atma alanına bırak.';
@@ -610,7 +710,7 @@ function Game({ s }) {
   return (
     <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDrag(null)}>
       <main className="game" onContextMenu={(e) => e.preventDefault()}>
-        <TopBar inGame canPause={playing && me >= 0 && !s.paused} />
+        <TopBar inGame canPause={playing && me >= 0 && !s.paused} isHost={s.isHost} meAway={meAway} awayLeft={awayLeft} />
         <AnimatePresence>{s.paused && <PauseVeil key="dur" s={s} />}</AnimatePresence>
         <div className="play-area" inert={!!s.paused}>
         <div className="felt" ref={feltRef}>
@@ -627,16 +727,28 @@ function Game({ s }) {
                 const l = lastRef.current;
                 return l?.type === 'draw' && l.from === 'discard' && l.seat !== me ? offset(cardEl(posOf(l.seat)), el) : null;
               }}
+              playing={playing}
               mine={i === me} canDrop={canDiscard || (canDraw && !!drag?.source)} takeable={canDraw && i === g.takeFrom}
+              prevPile={i === g.takeFrom}
               lifting={drag?.source === 'discard' && i === g.takeFrom}
               onDraw={() => draw('discard')}
+              onBlockedDraw={() => warnBlocked('draw')}
               onKeyboardDrop={sel !== null && canDiscard ? () => play(sel, false) : null} />
           ))}
-          <Center deckRef={deckRef} g={g} okey={okey} canDraw={canDraw} canDiscard={canDiscard} dragging={drag?.id != null}
-            liftingDeck={drag?.source === 'deck'} onDraw={() => draw('deck')}
+          <Center deckRef={deckRef} g={g} okey={okey} playing={playing} canDraw={canDraw} canDiscard={canDiscard} dragging={drag?.id != null}
+            liftingDeck={drag?.source === 'deck'} onDraw={() => draw('deck')} onBlockedDraw={() => warnBlocked('draw')}
             onKeyboardDrop={sel !== null && canDiscard ? () => play(sel, true) : null} />
           <AnimatePresence>{s.phase !== 'playing' && g.result && <Result key={`r${s.handNo}`} s={s} okey={okey} delay={fx ? FX_TOTAL : 0} />}</AnimatePresence>
         </div>
+
+        <AnimatePresence>
+          {playing && meAway && (
+            <motion.div className="away-bar" role="status" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
+              <span>Yerine bot oynuyor{awaySeconds != null ? ` (${Math.floor(awaySeconds / 60)}:${String(awaySeconds % 60).padStart(2, '0')})` : ''}.</span>
+              <button type="button" className="bubble-btn small teal" onClick={() => send({ t: 'back' })}>Geri dön</button>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <div className="status" aria-live="polite">
           <AnimatePresence mode="wait" initial={false}>
@@ -650,15 +762,22 @@ function Game({ s }) {
         <LastAction s={s} okey={okey} />
 
         <div className="rack-row">
-          <button className="round-btn" type="button" onClick={() => arrange('seri')} aria-label="Seri diz: perleri yan yana getir">
-            <span className="round-title">SERİ</span>
-            <span className="round-icon" aria-hidden="true"><i>1</i><i>2</i><i>3</i></span>
-          </button>
+          <div className="rack-actions">
+            <button className="round-btn" type="button" onClick={() => arrange('seri')} aria-label="Seri diz: perleri yan yana getir">
+              <span className="round-title">SERİ</span>
+              <span className="round-icon" aria-hidden="true"><i>1</i><i>2</i><i>3</i></span>
+            </button>
+            <button className="round-btn" type="button" onClick={() => arrange('cift')} aria-label="Çift diz: aynı taşları yan yana getir">
+              <span className="round-title">ÇİFT</span>
+              <span className="round-icon" aria-hidden="true"><i>2</i><i>2</i></span>
+            </button>
+          </div>
           <div ref={rackRef} className={`rack${drag?.source && canDraw ? ' receiving' : ''}`} role="group" aria-label="Istakan">
             {slots.map((t, i) => (
-              <Slot key={i} i={i} focusable={sel !== null} onClick={() => { if (sel !== null) { saveLayout(dropAt(layout, sel, i, isPer)); setSelected(null); } }}>
+              <Slot key={i} i={i} focusable={sel !== null} onClick={() => { if (sel !== null) { clearBad(); saveLayout(dropAt(layout, sel, i, isPer)); setSelected(null); } }}>
                 {t && (
                   <RackTile key={`${s.handNo}-${t.id}`} tile={t} okey={okey} handNo={s.handNo} selected={sel === t.id} hidden={drag?.id === t.id}
+                    bad={badTiles.has(t.id)}
                     instant={dropped === t.id} arrived={arrivedId === t.id}
                     dealDelay={dealing ? DEAL_START + order.indexOf(t.id) * DEAL_STEP : null} deckRef={deckRef}
                     onClick={() => setSelected(sel === t.id ? null : t.id)}
@@ -668,10 +787,6 @@ function Game({ s }) {
               </Slot>
             ))}
           </div>
-          <button className="round-btn" type="button" onClick={() => arrange('cift')} aria-label="Çift diz: aynı taşları yan yana getir">
-            <span className="round-title">ÇİFT</span>
-            <span className="round-icon" aria-hidden="true"><i>2</i><i>2</i></span>
-          </button>
         </div>
 
         <AnimatePresence>
@@ -713,7 +828,7 @@ function Slot({ i, children, focusable, onClick }) {
   );
 }
 
-function RackTile({ tile, okey, handNo, selected, hidden, instant, arrived, dealDelay, deckRef, flip, onFlip, onClick, onMenu }) {
+function RackTile({ tile, okey, handNo, selected, hidden, bad, instant, arrived, dealDelay, deckRef, flip, onFlip, onClick, onMenu }) {
   const { attributes, listeners, setNodeRef } = useDraggable({ id: `t-${tile.id}`, data: { id: tile.id } });
   // Her taş kimliğiyle çizilir ki yer değiştirince eski yerinden kayarak gitsin. Yalnızca elle bırakıldığı
   // ya da çekildiği anda (instant/arrived) kayma süresi 0: bulunduğu yerde belirir, geri uçmaz.
@@ -757,7 +872,7 @@ function RackTile({ tile, okey, handNo, selected, hidden, instant, arrived, deal
         animate={{ opacity: hidden ? 0 : 1, y: selected ? -10 : 0, scale: 1, ...(isOkey ? flipValues(flip) : {}) }}
         transition={hidden ? { duration: 0 } : { ...SPRING, rotateY: FLIP_TRANSITION, rotate: FLIP_TRANSITION, layout: instant || arrived ? { duration: 0 } : SPRING }}
         type="button"
-        className={`tile${selected ? ' selected' : ''}${isOkey ? ' flippable' : ''}`}
+        className={`tile${selected ? ' selected' : ''}${bad ? ' bad-meld' : ''}${isOkey ? ' flippable' : ''}`}
         aria-pressed={selected}
         aria-label={tileLabel(tile, okey)}
         onClick={(e) => (isOkey && e.detail > 0 ? onFlip() : onClick())}
@@ -859,10 +974,10 @@ const OppRack = () => <span className="opp-rack" aria-hidden="true" />;
 
 function PlayerCard({ seat, idx, pos, active, you, partner, taunt, okey, remainingMs, total, resetKey }) {
   const frac = remainingMs != null && total > 0 ? remainingMs / (total * 1000) : null;
+  const statusTag = seat.bot ? 'Bot' : seat.away ? 'Uzakta' : seat.takeover ? 'Bot oynuyor' : !seat.connected ? 'Bağlantı yok' : null;
   return (
     <motion.div className={`player player-${pos}${active ? ' active' : ''}${you ? ' you' : ''}`}
-      initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: active ? 1.04 : 1 }} transition={SOFT}>
-      <Avatar name={seat.name} seat={idx} />
+      initial={{ opacity: 0, scale: 0.88 }} animate={{ opacity: 1, scale: active ? 1.03 : 1 }} transition={SOFT}>
       <AnimatePresence>
         {taunt && (
           // Balon kuyruğunun ucundan açılır; taş dönerek oturur, ardından yazı gelir; giderken hafifçe kayıp söner.
@@ -882,18 +997,23 @@ function PlayerCard({ seat, idx, pos, active, you, partner, taunt, okey, remaini
           </motion.div>
         )}
       </AnimatePresence>
-      <div className="player-body">
-        <div className="player-top">
-          <span className="player-name">{seat.name}</span>
-          <motion.span key={seat.points} className="score" initial={{ scale: 1.4 }} animate={{ scale: 1 }} transition={SPRING}>
-            <small>PUAN</small> {seat.points}
+      <div className="player-card">
+        <div className="player-row">
+          <Avatar name={seat.name} seat={idx} />
+          <div className="player-info">
+            <span className="player-name">{seat.name}</span>
+            {(partner || statusTag || seat.isHost) && (
+              <div className="player-meta">
+                {seat.isHost && <span className="chip host-chip">Kurucu</span>}
+                {partner && <span className="partner-tag">Eşin</span>}
+                {statusTag && <span className="chip">{statusTag}</span>}
+              </div>
+            )}
+          </div>
+          <motion.span key={seat.points} className="score" initial={{ scale: 1.35 }} animate={{ scale: 1 }} transition={SPRING}>
+            <small>PUAN</small><b>{seat.points}</b>
           </motion.span>
         </div>
-        {partner && <span className="partner-tag">Eşin</span>}
-        {!you && <OppRack />}
-        {(seat.bot || seat.takeover || !seat.connected) && (
-          <span className="chip">{seat.bot ? 'Bot' : seat.takeover ? 'Bot oynuyor' : 'Bağlantı bekleniyor…'}</span>
-        )}
         <span className="bar" aria-hidden="true">
           {active && frac != null && (
             <motion.span key={resetKey} className="bar-fill" initial={{ scaleX: frac }} animate={{ scaleX: 0 }}
@@ -902,6 +1022,7 @@ function PlayerCard({ seat, idx, pos, active, you, partner, taunt, okey, remaini
           {active && frac == null && <span className="bar-fill full" />}
         </span>
       </div>
+      {!you && <OppRack />}
     </motion.div>
   );
 }
@@ -937,8 +1058,8 @@ function PileTile({ tile, okey, handNo, lifting, flyFrom, exitTo }) {
   );
 }
 
-function Pile({ seat, pos, okey, handNo, mine, canDrop, takeable, lifting, flyFrom, exitTo, onDraw, onKeyboardDrop }) {
-  const drop = useDroppable({ id: mine ? 'discard' : `pile-${pos}`, disabled: !mine });
+function Pile({ seat, pos, okey, handNo, playing, mine, canDrop, takeable, prevPile, lifting, flyFrom, exitTo, onDraw, onBlockedDraw, onKeyboardDrop }) {
+  const drop = useDroppable({ id: mine ? 'discard' : `pile-${pos}`, disabled: !mine || !playing });
   const dragSrc = useDraggable({ id: `src-pile-${pos}`, data: { source: 'discard' }, disabled: !takeable });
   const top = seat.discards.at(-1);
   const glow = (mine && canDrop) || takeable;
@@ -969,7 +1090,9 @@ function Pile({ seat, pos, okey, handNo, mine, canDrop, takeable, lifting, flyFr
     );
   }
   return (
-    <div ref={drop.setNodeRef} className={cls} aria-label={mine ? `Atma alanı, üstteki taş: ${label}` : `${seat.name} oyuncusunun attığı taş: ${label}`}>
+    <div ref={drop.setNodeRef} className={cls}
+      onClick={prevPile && top && playing ? onBlockedDraw : undefined}
+      aria-label={mine ? `Atma alanı, üstteki taş: ${label}` : `${seat.name} oyuncusunun attığı taş: ${label}`}>
       {under}{topTile}
       <AnimatePresence>
         {mine && canDrop && (
@@ -980,8 +1103,8 @@ function Pile({ seat, pos, okey, handNo, mine, canDrop, takeable, lifting, flyFr
   );
 }
 
-function Center({ deckRef, g, okey, canDraw, canDiscard, dragging, liftingDeck, onDraw, onKeyboardDrop }) {
-  const drop = useDroppable({ id: 'finish', disabled: !canDiscard });
+function Center({ deckRef, g, okey, playing, canDraw, canDiscard, dragging, liftingDeck, onDraw, onBlockedDraw, onKeyboardDrop }) {
+  const drop = useDroppable({ id: 'finish', disabled: !playing });
   const dragSrc = useDraggable({ id: 'src-deck', data: { source: 'deck' }, disabled: !canDraw });
   const Gost = onKeyboardDrop ? 'button' : 'div';
   const finishing = canDiscard && (dragging || onKeyboardDrop);
@@ -989,14 +1112,17 @@ function Center({ deckRef, g, okey, canDraw, canDiscard, dragging, liftingDeck, 
     <div className="center">
       <button ref={(el) => { dragSrc.setNodeRef(el); deckRef.current = el; }} {...dragSrc.listeners} {...dragSrc.attributes} type="button"
         className={`deck${canDraw ? ' glow' : ''}`} aria-disabled={!canDraw}
-        onClick={(e) => { if (e.detail === 0 && canDraw) onDraw(); }}
+        onClick={(e) => {
+          if (!canDraw) onBlockedDraw();
+          else if (e.detail === 0) onDraw();
+        }}
         aria-label={`Ortadaki taşlar, ${g.deckCount} taş kaldı.${canDraw ? ' Çekmek için ıstakana sürükle.' : ''}`}>
         <span className="tile back stack" aria-hidden="true" />
         <motion.span className="tile back" aria-hidden="true" animate={{ opacity: liftingDeck ? 0.4 : 1 }} />
         <motion.span key={g.deckCount} className="deck-count" initial={{ scale: 1.3 }} animate={{ scale: 1 }} transition={SPRING}>{g.deckCount}</motion.span>
       </button>
       <Gost ref={drop.setNodeRef} {...(onKeyboardDrop ? { type: 'button', onClick: onKeyboardDrop, 'aria-label': 'Seçili taşla eli bitir' } : {})}
-        className={`gosterge${finishing ? ' finish' : ''}${drop.isOver ? ' over' : ''}`}>
+        className={`gosterge${finishing ? ' finish' : ''}${drop.isOver && canDiscard ? ' over' : ''}`}>
         <div className="tile flat" aria-label={`Gösterge: ${tileLabel(g.gosterge, okey)}`}><TileFace tile={g.gosterge} /></div>
         <AnimatePresence mode="wait" initial={false}>
           <motion.span key={finishing ? 'b' : 'g'} className="center-label"

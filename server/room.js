@@ -396,6 +396,11 @@ export class Room {
     for (const [i, seat] of room.seats.entries()) {
       if (!seat || seat.bot) continue;
       seat.connected = false;
+      if (seat.away) {
+        const left = seat.awayUntil ? seat.awayUntil - now : 0;
+        if (left <= 0) room.comeBack(i);
+        else room.later(`away:${i}`, left, () => { room.comeBack(i); room.broadcast(); });
+      }
       room.later(`reconnect:${i}`, RESTORE_GRACE_MS, () => {
         if (room.phase === 'lobby') room.removeSeat(i);
         else seat.takeover = true;

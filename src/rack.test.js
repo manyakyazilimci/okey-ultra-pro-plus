@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nearestFree, placeGroups, randomLayout, dropAt, groupAt } from './rack.js';
-import { findMelds, okeyOf } from '../shared/okey.js';
+import { nearestFree, placeGroups, randomLayout, dropAt, groupAt, invalidMeldTileIds, SLOTS } from './rack.js';
+import { findMelds, isJoker, okeyOf, sameValue } from '../shared/okey.js';
 
 test('boş yere bırakılan taş oraya gider', () => {
   assert.equal(nearestFree({ 1: 0, 2: 1 }, 5, 1), 5);
@@ -69,4 +69,37 @@ test('perin içinden alınıp başına bırakılan taş araya girer', () => {
   const layout = { 10: 0, 11: 1, 12: 2, 13: 3 };
   const out = dropAt(layout, 13, 0, () => true);
   assert.deepEqual([out[13], out[10], out[11], out[12]], [0, 1, 2, 3]);
+});
+
+test('hatalı perler bulunur, geçerli perler işaretlenmez', () => {
+  const okey = okeyOf({ c: 0, n: 7 }); // sarı 8
+  const T = (id, c, n) => ({ id, c, n });
+  const slots = Array.from({ length: SLOTS }, () => null);
+  // Geçerli per: mavi 1-2-3
+  slots[0] = T(1, 1, 1); slots[1] = T(2, 1, 2); slots[2] = T(3, 1, 3);
+  // Hatalı per: kırmızı 4-5-7
+  slots[4] = T(4, 3, 4); slots[5] = T(5, 3, 5); slots[6] = T(6, 3, 7);
+  // Tek taş (atılacak)
+  slots[8] = T(9, 2, 10);
+  const byId = new Map(slots.filter(Boolean).map((t) => [t.id, t]));
+  const isPer = (ids) => findMelds(ids.map((id) => byId.get(id)), okey).rest.length === 0;
+  const isPair = (g) => g.length === 2 && (isJoker(g[0], okey) || isJoker(g[1], okey) || sameValue(g[0], g[1], okey));
+  const bad = invalidMeldTileIds(slots, 9, isPer, isPair);
+  assert.deepEqual([...bad].sort((a, b) => a - b), [4, 5, 6]);
+});
+
+test('çift diziliminde hatalı çiftler bulunur', () => {
+  const okey = okeyOf({ c: 0, n: 7 });
+  const T = (id, c, n) => ({ id, c, n });
+  const slots = Array.from({ length: SLOTS }, () => null);
+  // 4 geçerli çift
+  [[1, 2, 1, 1], [3, 4, 1, 2], [5, 6, 2, 5], [7, 8, 3, 9]].forEach(([a, b, c, n], i) => {
+    slots[i * 3] = T(a, c, n);
+    slots[i * 3 + 1] = T(b, c, n);
+  });
+  // 1 hatalı çift (farklı taşlar)
+  slots[15] = T(10, 0, 2); slots[16] = T(11, 2, 6);
+  const isPair = (g) => g.length === 2 && (isJoker(g[0], okey) || isJoker(g[1], okey) || sameValue(g[0], g[1], okey));
+  const bad = invalidMeldTileIds(slots, 99, () => false, isPair);
+  assert.deepEqual([...bad].sort((a, b) => a - b), [10, 11]);
 });

@@ -93,6 +93,7 @@ export const go = (path) => {
 };
 
 export const clearError = () => set({ error: null });
+export const notify = (mesaj, kod = 'OKEY-OYN-001') => set({ error: { kod, mesaj, at: Date.now() } });
 
 const subscribe = (f) => { listeners.add(f); return () => listeners.delete(f); };
 export const useNet = () => useSyncExternalStore(subscribe, () => snap);
