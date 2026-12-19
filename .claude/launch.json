@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "okey-sunucu", "runtimeExecutable": "node", "runtimeArgs": ["server/index.js"], "port": 8090 },
+    { "name": "okey-arayuz", "runtimeExecutable": "npx", "runtimeArgs": ["vite", "--port", "5173", "--strictPort"], "port": 5173 }
+  ]
+}
