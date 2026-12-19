@@ -175,3 +175,21 @@ test('güncelleme: masa kaydedilip geri yüklenince oyun kaldığı yerden süre
   assert.equal(back.view(a.token).game.turn, before.game.turn);
   back.destroy();
 });
+
+test('güncelleme: bota bırakılmış oyuncu ve kalan süresi geri yüklenir', () => {
+  const ws = { readyState: 1, send() {} };
+  const a = { token: 'c3'.repeat(16), name: 'Kurucu', ws };
+  const room = createRoom(a, 20);
+  room.addBot(a.token, 1);
+  room.addBot(a.token, 2);
+  room.start(a.token);
+  room.goAway(a.token);
+  const savedAt = Date.now();
+  const json = JSON.parse(JSON.stringify(room.snapshot()));
+  room.destroy();
+  const back = Room.restore({ ...json, savedAt });
+  assert.equal(back.seats[0].away, true);
+  assert.ok(back.timers.has('away:0'));
+  assert.ok(back.timers.has('reconnect:0'));
+  back.destroy();
+});

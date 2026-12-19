@@ -9,7 +9,7 @@ const EMPTY_ROOM_MS = 10 * 60_000;
 const PAUSE_MS = 5 * 60_000;
 const AWAY_MS = 5 * 60_000; // yerini bota bırakma süresi
 const AWAY_PER_HAND = 3;
-const RESTORE_GRACE_MS = 30_000; // güncellemeden sonra oyunculara geri dönmeleri için tanınan süre
+const RESTORE_GRACE_MS = 60_000; // güncellemeden sonra oyunculara geri dönmeleri için tanınan süre (1 dk)
 export const DEFAULT_TURN_SECONDS = 20;
 const TAUNT_GAP_MS = 4000;
 // Kışkırt: okeyini gösteren oyuncunun balonunda rastgele biri çıkar. Metin serbest değil, buradan seçilir.
@@ -390,16 +390,20 @@ export class Room {
 
   static restore(d) {
     const room = new Room(d.code, d.turnSeconds);
+    const now = Date.now();
     Object.assign(room, { mode: d.mode, host: d.host, seats: d.seats, phase: d.phase, handNo: d.handNo, starter: d.starter, seq: d.seq, paused: d.paused });
     if (d.hand) room.hand = { ...d.hand, played: new Set(d.hand.played) };
-    // Herkes bağlantısız başlar; sayfalar kendiliğinden yeniden bağlanır. Gelmeyen olursa her zamanki gibi yerine bot geçer.
+    // Herkes bağlantısız başlar; sayfalar kendiliğinden yeniden bağlanır. Gelmeyen olursa 1 dk sonra yerine bot geçer (lobide çıkar).
     for (const [i, seat] of room.seats.entries()) {
       if (!seat || seat.bot) continue;
       seat.connected = false;
       if (seat.away) {
-        const left = seat.awayUntil ? seat.awayUntil - now : 0;
+        const left = seat.awayUntil ? seat.awayUntil - (d.savedAt ?? now) : 0;
         if (left <= 0) room.comeBack(i);
-        else room.later(`away:${i}`, left, () => { room.comeBack(i); room.broadcast(); });
+        else {
+          seat.awayUntil = now + left;
+          room.later(`away:${i}`, left, () => { room.comeBack(i); room.broadcast(); });
+        }
       }
       room.later(`reconnect:${i}`, RESTORE_GRACE_MS, () => {
         if (room.phase === 'lobby') room.removeSeat(i);
@@ -409,7 +413,6 @@ export class Room {
       });
     }
     const h = room.hand;
-    const now = Date.now();
     if (room.paused) {
       // Kapalı kalınan süre durdurmaya sayılmaz: kalan süre korunur.
       room.later('pause', Math.max(1000, room.paused.until - (d.savedAt ?? now)), () => { room.unpause(); room.broadcast(); });
