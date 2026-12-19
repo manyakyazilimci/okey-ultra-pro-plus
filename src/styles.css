@@ -320,7 +320,7 @@ button.gosterge { cursor: pointer; }
 .setting-group:disabled .seg:not(.on) { opacity: 0.55; }
 
 /* ---------- Onay penceresi ---------- */
-.backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 1rem; background: rgba(6, 40, 37, 0.55); }
+.backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 1rem; background: rgba(6, 40, 37, 0.62); }
 .dialog { width: min(100%, 400px); padding: 1.6rem; border-radius: var(--r-lg); background: var(--cream); color: var(--ink); text-align: center; box-shadow: 0 8px 0 rgba(0, 0, 0, 0.15), 0 24px 48px rgba(0, 0, 0, 0.35); }
 .dialog h2 { margin: 0 0 0.6rem; font-size: 1.35rem; }
 .dialog p { margin: 0 0 1.3rem; color: var(--ink-soft); line-height: 1.45; }
@@ -438,7 +438,7 @@ button.gosterge { cursor: pointer; }
 /* ---------- Oyunu durdurma ---------- */
 .play-area { display: contents; }
 .game .topbar { position: relative; z-index: 31; }
-.pause-veil { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 1rem; background: rgba(6, 40, 37, 0.6); }
+.pause-veil { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; padding: 1rem; background: rgba(6, 40, 37, 0.66); }
 .pause-clock { font-size: 1.05rem; }
 .pause-clock b { font-variant-numeric: tabular-nums; font-size: 1.3rem; color: var(--ink); }
 
@@ -744,7 +744,16 @@ button.gosterge { cursor: pointer; }
   flex-direction: column; gap: 3px; padding: 0.35rem;
 }
 @media (min-width: 900px) {
-  :root { --rtw: min(82px, calc((min(100vw, 1400px) - 180px) / 15 - 2px), calc((100dvh - 540px) / 2.72)); }
+  :root { --rtw: min(80px, calc((min(100vw, 1400px) - 260px) / 15 - 2px), calc((100dvh - 540px) / 2.72)); }
+  .rack-row {
+    display: grid !important;
+    grid-template-columns: minmax(90px, 1fr) auto minmax(90px, 1fr);
+    align-items: center;
+    justify-items: center;
+    gap: 0.9rem;
+  }
+  .rack-actions { grid-column: 1; justify-self: end; }
+  .rack-wrap { grid-column: 2; }
 }
 @media (max-width: 899px) {
   :root { --rtw: clamp(17px, calc((100vw - 110px) / 15 - 2px), 68px); }

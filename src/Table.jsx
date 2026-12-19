@@ -223,7 +223,7 @@ function ConfirmDialog({ title, text, confirm, cancel, tone = 'danger', onConfir
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, [onClose]);
-  return (
+  return createPortal(
     <motion.div className="backdrop" onClick={onClose} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <motion.div ref={box} className="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-text"
         onClick={(e) => e.stopPropagation()}
@@ -235,7 +235,8 @@ function ConfirmDialog({ title, text, confirm, cancel, tone = 'danger', onConfir
           <button className={`bubble-btn${tone === 'danger' ? ' danger' : ''}`} type="button" onClick={onConfirm}>{confirm}</button>
         </div>
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body,
   );
 }
 
@@ -913,7 +914,7 @@ function PauseVeil({ s }) {
   useEffect(() => { btn.current?.focus(); }, [p.canResume]);
   const who = p.by === s.you ? 'Oyunu sen durdurdun.' : `${s.seats[p.by]?.name} oyunu durdurdu.`;
   const mmss = left == null ? '' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-  return (
+  return createPortal(
     <motion.div className="pause-veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
       <motion.section className="dialog" role="status" aria-live="polite"
         initial={{ opacity: 0, scale: 0.85, y: 20 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.9 }} transition={SPRING}>
@@ -924,7 +925,8 @@ function PauseVeil({ s }) {
           ? <button ref={btn} className="bubble-btn big wide" type="button" onClick={() => send({ t: 'resume' })}>Devam et</button>
           : <p className="hint">Oyunu yalnızca durduran devam ettirebilir.</p>}
       </motion.section>
-    </motion.div>
+    </motion.div>,
+    document.body,
   );
 }
 
