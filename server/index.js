@@ -143,6 +143,7 @@ wss.on('connection', (ws) => {
       case 'back': { const i = room.seatOf(me.token); if (i >= 0) room.comeBack(i); break; }
       case 'lobby': room.toLobby(me.token); break;
       case 'taunt': room.taunt(me.token, msg.tileId); break;
+      case 'say': room.say(me.token, msg.index); break;
       case 'resume': room.resume(me.token); break;
       case 'draw': room.draw(room.checkTurn(me.token), msg.from === 'discard' ? 'discard' : 'deck'); break;
       // Çekilen taşı ıstakaya koymadan doğrudan atmak: tek hamlede çek ve at.

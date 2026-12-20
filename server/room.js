@@ -1,4 +1,5 @@
 import { randomInt, randomBytes } from 'node:crypto';
+import { CHATS } from '../shared/chat.js';
 import { createTiles, okeyOf, isJoker, winType, penaltyFor, bestDiscard, shouldTakeDiscard } from '../shared/okey.js';
 
 export const START_POINTS = 20;
@@ -298,6 +299,16 @@ export class Room {
     this.hand = null;
     this.paused = null;
     for (const s of this.seats) if (s) { s.points = START_POINTS; s.away = false; s.awayCount = 0; s.takeover = !s.bot && !s.connected; }
+  }
+
+  // Hazır cümleyle sohbet: balon Kışkırt'la aynı yerde çıkar (taşsız). Arka arkaya yazılamaz.
+  say(token, index) {
+    const i = this.seatOf(token);
+    if (i < 0 || !this.hand || (this.phase !== 'playing' && this.phase !== 'handEnd')) throw new GameError('OKEY-OYN-009', 'Şu an mesaj gönderemezsin.');
+    if (!Number.isInteger(index) || !CHATS[index]) throw new GameError('OKEY-VAL-006', 'Geçersiz mesaj.');
+    if (Date.now() - (this.tauntAt.get(i) ?? 0) < TAUNT_GAP_MS) throw new GameError('OKEY-OYN-009', 'Biraz bekle, daha yeni yazdın.');
+    this.tauntAt.set(i, Date.now());
+    this.hand.taunt = { seat: i, tile: null, text: CHATS[index], seq: ++this.seq };
   }
 
   checkTurn(token) {

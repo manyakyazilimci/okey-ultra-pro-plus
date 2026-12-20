@@ -7,6 +7,7 @@ import { send, leave, notify } from './net.js';
 import { TURN_CHOICES, turnLabel } from './prefs.js';
 import { SLOTS, COLS, randomLayout, placeGroups, dropAt, invalidMeldTileIds } from './rack.js';
 import { sfx, useMuted, toggleMuted } from './sound.js';
+import { CHATS } from '../shared/chat.js';
 
 const RENK = ['Sarı', 'Mavi', 'Siyah', 'Kırmızı'];
 const RENK_CLS = ['sari', 'mavi', 'siyah', 'kirmizi'];
@@ -94,7 +95,7 @@ export default function Table({ net }) {
 // ---------------- Üst çubuk ve kalkış onayı ----------------
 
 // Üst çubuk: ses, (oyun sürerken) bota bırak/geri dön, durdur, (kurucu) lobiye dön ve masadan kalk simge düğmeleri.
-function TopBar({ inGame, canPause, isHost, meAway, awayLeft }) {
+function TopBar({ inGame, canPause, canChat, isHost, meAway, awayLeft }) {
   const [asking, setAsking] = useState(null); // 'leave' | 'pause' | 'away' | 'lobby'
   const openers = { leave: useRef(null), pause: useRef(null), away: useRef(null), lobby: useRef(null) };
   const close = () => { const k = asking; setAsking(null); openers[k]?.current?.focus(); };
@@ -129,6 +130,7 @@ function TopBar({ inGame, canPause, isHost, meAway, awayLeft }) {
     <header className="topbar">
       <span className="brand small">OKEY ULTRA PRO<span className="plus">+</span></span>
       <SoundButton />
+      {canChat && <ChatButton />}
       <AnimatePresence initial={false}>
         {inGame && (meAway ? (
           <motion.button key="geri" ref={openers.away} type="button" className="icon-btn back-btn" onClick={() => send({ t: 'back' })}
@@ -189,6 +191,51 @@ function TopBar({ inGame, canPause, isHost, meAway, awayLeft }) {
         {asking && <ConfirmDialog key={asking} {...dialogs[asking]} onClose={close} />}
       </AnimatePresence>
     </header>
+  );
+}
+
+// Sohbet: yalnızca hazır cümleler. Seçilen cümle oyuncunun kartında balon olarak herkese görünür.
+function ChatButton() {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  const btn = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector('[role=menuitem]')?.focus();
+    const away = (e) => { if (!box.current?.contains(e.target) && !btn.current?.contains(e.target)) setOpen(false); };
+    addEventListener('pointerdown', away, true);
+    return () => removeEventListener('pointerdown', away, true);
+  }, [open]);
+  const close = () => { setOpen(false); btn.current?.focus(); };
+  const onKey = (e) => {
+    const list = [...box.current.querySelectorAll('[role=menuitem]')];
+    const at = list.indexOf(document.activeElement);
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); close(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); list[(at + 1) % list.length].focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); list[(at - 1 + list.length) % list.length].focus(); }
+  };
+  return (
+    <div className="chat-wrap">
+      <button ref={btn} type="button" className="icon-btn chat" onClick={() => setOpen((o) => !o)}
+        aria-label="Sohbet" title="Sohbet" aria-haspopup="menu" aria-expanded={open}>
+        <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinejoin="round">
+          <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A2.5 2.5 0 0 1 4 13.5z" />
+        </svg>
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div ref={box} className="tile-menu chat-menu" role="menu" aria-label="Hazır mesajlar" onKeyDown={onKey}
+            initial={{ opacity: 0, scale: 0.9, y: -6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ duration: 0.14 }}>
+            {CHATS.map((text, index) => (
+              <button key={index} type="button" role="menuitem" className="tile-menu-item"
+                onClick={() => { send({ t: 'say', index }); close(); }}>
+                <span>{text}</span>
+              </button>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
 
@@ -728,7 +775,7 @@ function Game({ s }) {
   return (
     <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDrag(null)}>
       <main className="game" onContextMenu={(e) => e.preventDefault()}>
-        <TopBar inGame canPause={playing && me >= 0 && !s.paused} isHost={s.isHost} meAway={meAway} awayLeft={awayLeft} />
+        <TopBar inGame canPause={playing && me >= 0 && !s.paused} canChat={me >= 0} isHost={s.isHost} meAway={meAway} awayLeft={awayLeft} />
         <AnimatePresence>{s.paused && <PauseVeil key="dur" s={s} />}</AnimatePresence>
         <div className="play-area" inert={!!s.paused}>
         <div className="felt" ref={feltRef}>
@@ -1009,10 +1056,12 @@ function PlayerCard({ seat, idx, pos, active, you, partner, taunt, okey, remaini
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.94, y: pos === 'top' ? 8 : -8, transition: { duration: 0.32, ease: [0.4, 0, 0.2, 1] } }}
             transition={{ type: 'spring', stiffness: 260, damping: 21, mass: 0.9 }}>
-            <motion.div className="tile flat mini" initial={{ rotate: -35, scale: 0.4 }} animate={{ rotate: 0, scale: 1 }}
-              transition={{ type: 'spring', stiffness: 300, damping: 13, delay: 0.06 }}>
-              <TileFace tile={taunt.tile} okey={okey} />
-            </motion.div>
+            {taunt.tile && (
+              <motion.div className="tile flat mini" initial={{ rotate: -35, scale: 0.4 }} animate={{ rotate: 0, scale: 1 }}
+                transition={{ type: 'spring', stiffness: 300, damping: 13, delay: 0.06 }}>
+                <TileFace tile={taunt.tile} okey={okey} />
+              </motion.div>
+            )}
             <motion.span initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.28, delay: 0.14, ease: [0.2, 0.8, 0.3, 1] }}>
               {taunt.text}
             </motion.span>

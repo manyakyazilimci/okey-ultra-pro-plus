@@ -789,3 +789,8 @@ button.gosterge { cursor: pointer; }
   .rack-row .round-title { font-size: 0.7rem; letter-spacing: 0.02em; }
   .rack-row .round-icon i { width: 12px; height: 15px; font-size: 0.56rem; border-radius: 3px; }
 }
+
+/* ---------- Hazır mesajlı sohbet ---------- */
+.chat-wrap { position: relative; }
+.icon-btn.chat { background: radial-gradient(circle at 35% 28%, #8ab4ff, #3f74d9 60%, #2a52a8); box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.3), 0 4px 0 #1e3d80, 0 8px 14px rgba(0, 0, 0, 0.25); }
+.chat-menu { position: absolute; top: calc(100% + 8px); right: 0; left: auto; width: max-content; max-width: min(300px, 90vw); transform-origin: top right; }
