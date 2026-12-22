@@ -23,3 +23,10 @@ export function cleanName(raw) {
 
 export const TURN_CHOICES = [0, 10, 15, 20, 30, 45, 60];
 export const turnLabel = (s) => (s === 0 ? 'Süre yok' : `${s} saniye`);
+
+// Profil fotoğrafı (küçük JPEG, base64) ve son değişiklik zamanları yalnızca bu tarayıcıda durur.
+export const getPhoto = () => localStorage.getItem('okey-foto') ?? '';
+export const savePhoto = (p) => localStorage.setItem('okey-foto', p);
+export const markChanged = (key) => localStorage.setItem(`okey-degisim-${key}`, Date.now());
+// Yeniden değiştirmeye kalan dakika; 0 ise serbest.
+export const minutesLeft = (key) => Math.max(0, Math.ceil((Number(localStorage.getItem(`okey-degisim-${key}`)) + 10 * 60_000 - Date.now()) / 60_000));

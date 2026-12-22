@@ -189,7 +189,6 @@ test('güncelleme: bota bırakılmış oyuncu ve kalan süresi geri yüklenir', 
   room.destroy();
   const back = Room.restore({ ...json, savedAt });
   assert.equal(back.seats[0].away, true);
-  assert.ok(back.timers.has('away:0'));
   assert.ok(back.timers.has('reconnect:0'));
   back.destroy();
 });

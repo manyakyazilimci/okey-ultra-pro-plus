@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react';
+import { saveName, getPhoto, savePhoto, markChanged } from './prefs.js';
 
 // Tek WebSocket bağlantısı. Kopunca kendini yeniden kurar ve masaya geri oturur (sunucu 15 sn bekler).
-let snap = { status: 'idle', state: null, error: null, name: null, code: null, notFound: false };
+let snap = { status: 'idle', state: null, error: null, name: null, code: null, notFound: false, photo: getPhoto(), photos: {} };
 let ws = null;
 let retry = 0;
 const listeners = new Set();
@@ -11,6 +12,13 @@ const set = (patch) => {
   listeners.forEach((f) => f());
 };
 
+const hello = () => ws.send(JSON.stringify({ t: 'hello', name: snap.name, photo: snap.photo, token: localStorage.getItem('okey-oturum') }));
+
+function applyProfile({ name, photo }) {
+  if (name !== undefined) { saveName(name); set({ name }); }
+  if (photo !== undefined) { savePhoto(photo); set({ photo }); }
+}
+
 function open() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}/ws`);
@@ -18,7 +26,7 @@ function open() {
   ws.onopen = () => {
     retry = 0;
     // Oturum anahtarı adreste değil, ilk mesajda gider.
-    ws.send(JSON.stringify({ t: 'hello', name: snap.name, token: localStorage.getItem('okey-oturum') }));
+    hello();
   };
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
@@ -26,8 +34,14 @@ function open() {
       localStorage.setItem('okey-oturum', msg.token);
       if (needsReload(msg.build)) return;
       set({ status: 'open', error: null });
+      applyProfile(msg); // süresi dolmadan değişen ad/fotoğrafı sunucu eskisine çevirir
       if (snap.pendingJoin) send({ t: 'join', code: snap.pendingJoin });
       else if (snap.pendingCreate) send({ t: 'create' });
+    } else if (msg.t === 'photo') {
+      set({ photos: { ...snap.photos, [msg.id]: msg.data } });
+    } else if (msg.t === 'profile') {
+      applyProfile(msg);
+      markChanged(msg.name === undefined ? 'photo' : 'name');
     } else if (msg.t === 'joined') {
       set({ code: msg.code, pendingJoin: msg.code, pendingCreate: null, notFound: false });
     } else if (msg.t === 'state') {
@@ -77,8 +91,15 @@ export function send(msg) {
 // Takma adla bağlan; ardından masaya otur ya da yeni masa kur.
 export function enter(name, { join, create }) {
   set({ name, pendingJoin: join ?? null, pendingCreate: create ?? null, notFound: false, error: null });
-  if (ws?.readyState === 1) ws.send(JSON.stringify({ t: 'hello', name, token: localStorage.getItem('okey-oturum') }));
+  if (ws?.readyState === 1) hello();
   else if (!ws) open();
+}
+
+// Tek alan değiştirir: { name } ya da { photo }. Bağlıysak sunucu onaylayınca uygulanır ve masadakiler görür.
+export function changeProfile(patch) {
+  if (ws?.readyState === 1) return send({ t: 'profile', ...patch });
+  applyProfile(patch);
+  markChanged(patch.name === undefined ? 'photo' : 'name');
 }
 
 export function leave() {

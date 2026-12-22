@@ -5,6 +5,7 @@ import { getSavedName, saveName, cleanName } from './prefs.js';
 import Table from './Table.jsx';
 import Terms from './Terms.jsx';
 import FallingTiles from './FallingTiles.jsx';
+import ProfileButton from './Profile.jsx';
 
 const SITE = 'OKEY ULTRA PRO+';
 
@@ -44,6 +45,7 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+      {screen !== 'table' && (net.name || getSavedName()) && <div className="profile-corner"><ProfileButton /></div>}
       <AnimatePresence mode="wait">
         <motion.div key={view} className="screen" initial={{ opacity: 0, y: 24, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -16, scale: 0.98 }} transition={{ type: 'spring', stiffness: 260, damping: 28 }}>
@@ -83,10 +85,12 @@ function Brand() {
 }
 
 function Entry({ net, inviteCode }) {
-  const [name, setName] = useState(getSavedName);
+  const [saved] = useState(getSavedName);
+  const known = net.name || saved; // ad yalnızca ilk girişte sorulur, sonra profilden değişir
+  const [name, setName] = useState('');
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
-  const clean = cleanName(name);
+  const clean = known || cleanName(name);
   const showError = touched && !clean;
 
   useEffect(() => { if (net.error || net.notFound) setBusy(false); }, [net.error, net.notFound]);
@@ -120,6 +124,7 @@ function Entry({ net, inviteCode }) {
       <p className="tagline">Arkadaşlarını linkle çağır, masayı kur, taşları diz.</p>
       <form className="panel" onSubmit={submit} noValidate>
         <h2 className="panel-title">{inviteCode ? 'Masaya davet edildin!' : 'Yeni masa kur'}</h2>
+        {known ? <p className="panel-text">Masada <b>{known}</b> adıyla görüneceksin. Adını sağ üstteki profilinden değiştirebilirsin.</p> : <>
         <label htmlFor="takma-ad">Takma adın</label>
         <input
           id="takma-ad"
@@ -136,6 +141,7 @@ function Entry({ net, inviteCode }) {
         <p id="takma-ad-ipucu" className={showError ? 'field-error' : 'hint'}>
           {showError ? 'Takma ad 2-20 karakter olmalı. Harf, rakam, boşluk, nokta, tire ve alt çizgi kullanabilirsin.' : inviteCode ? 'Masadaki herkes bu adı görür.' : 'Masadaki herkes bu adı görür. Süre gibi ayarları masayı kurduktan sonra Oda Ayarları\'ndan seçersin.'}
         </p>
+        </>}
 
         <button className="bubble-btn big" type="submit" disabled={busy}>
           {busy ? 'Bağlanılıyor…' : inviteCode ? 'Masaya otur' : 'Masa kur'}

@@ -7,7 +7,7 @@ const MADDELER = [
   ['Bot', 'Masaya bot eklendiyse botun seni yenmesi kişisel bir mesele değildir. Bot seni tanımıyor. Tanısaydı belki acırdı.'],
   ['Gösterge', 'Göstergeyi göstermeyi unutursan masadaki herkes bunu yıllarca hatırlayabilir. Bu konuda yasal bir koruma sunamıyoruz.'],
   ['Masadan kalkmak', 'Kaybederken masadan kalkmak serbesttir. Kalkınca 15 saniye beklenir, sonra yerine bot oturur. Bot senden iyi oynarsa bunu da kimseye söylemeyiz.'],
-  ['Kişisel veriler', 'Senden yalnızca takma ad isteriz. Takma adın tarayıcındaki bir çerezde durur, sunucuda oyun bitene kadar bellekte tutulur ve kaydedilmez. Yasal zorunluluk gereği sunucu, bağlantı kayıtlarını (IP adresi ve zaman) tutar. Takip çerezi, reklam ve analitik yoktur.'],
+  ['Kişisel veriler', 'Senden yalnızca takma ad isteriz. Takma adın tarayıcındaki bir çerezde durur, sunucuda oyun bitene kadar bellekte tutulur ve kaydedilmez. Profil fotoğrafı eklersen masadaki oyunculara gösterilir; sunucuda yalnızca geçici olarak bellekte tutulur, dosyaya yazılmaz. Oyun istatistiklerin yalnızca kendi tarayıcında durur. Yasal zorunluluk gereği sunucu, bağlantı kayıtlarını (IP adresi ve zaman) tutar. Takip çerezi, reklam ve analitik yoktur.'],
   ['Para', 'Bu oyunda para, jeton, çip ya da benzeri hiçbir şey yoktur. Kimse sana okey karşılığı bir şey satamaz. Satmaya çalışan biri varsa o kişi biz değiliz.'],
   ['Değişiklik', 'Bu şartları dilediğimiz zaman değiştirebiliriz. Muhtemelen değiştirmeyiz, çünkü yazarken yeterince eğlendik.'],
 ];

@@ -3,11 +3,13 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, animate } from 'motion/react';
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, useDraggable, useDroppable, pointerWithin, rectIntersection } from '@dnd-kit/core';
 import { isJoker, findMelds, findPairs, winType, sameValue } from '../shared/okey.js';
-import { send, leave, notify } from './net.js';
+import { send, leave, notify, useNet } from './net.js';
 import { TURN_CHOICES, turnLabel } from './prefs.js';
 import { SLOTS, COLS, randomLayout, placeGroups, dropAt, invalidMeldTileIds } from './rack.js';
 import { sfx, useMuted, toggleMuted } from './sound.js';
 import { CHATS } from '../shared/chat.js';
+import { recordHand } from './stats.js';
+import ProfileButton, { Face } from './Profile.jsx';
 
 const RENK = ['Sarı', 'Mavi', 'Siyah', 'Kırmızı'];
 const RENK_CLS = ['sari', 'mavi', 'siyah', 'kirmizi'];
@@ -84,9 +86,7 @@ function useFlips(handNo) {
 const flipValues = (st) => ({ rotateY: st.rotY, rotate: st.i === 2 ? 180 : 0, transformPerspective: 500 });
 const TileBack = () => <span className="tile-back" aria-hidden="true" />;
 
-const Avatar = ({ name, seat }) => (
-  <span className={`avatar av-${seat}`} aria-hidden="true">{name.slice(0, 1).toLocaleUpperCase('tr')}</span>
-);
+const Avatar = ({ name, seat, pic }) => <Face name={name} photo={useNet().photos[pic]} className={`av-${seat}`} />;
 
 export default function Table({ net }) {
   return net.state.phase === 'lobby' ? <Lobby s={net.state} /> : <Game s={net.state} />;
@@ -95,7 +95,18 @@ export default function Table({ net }) {
 // ---------------- Üst çubuk ve kalkış onayı ----------------
 
 // Üst çubuk: ses, (oyun sürerken) bota bırak/geri dön, durdur, (kurucu) lobiye dön ve masadan kalk simge düğmeleri.
-function TopBar({ inGame, canPause, canChat, isHost, meAway, awayLeft }) {
+function TopBar({ inGame, canPause, canChat, isHost, meAway }) {
+  const [open, setOpen] = useState(false); // telefonda simgeler hamburger menüde toplanır
+  const burger = useRef(null);
+  const panel = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e) => { if (!panel.current?.contains(e.target) && !burger.current?.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === 'Escape') { setOpen(false); burger.current?.focus(); } };
+    addEventListener('pointerdown', outside, true);
+    addEventListener('keydown', esc);
+    return () => { removeEventListener('pointerdown', outside, true); removeEventListener('keydown', esc); };
+  }, [open]);
   const [asking, setAsking] = useState(null); // 'leave' | 'pause' | 'away' | 'lobby'
   const openers = { leave: useRef(null), pause: useRef(null), away: useRef(null), lobby: useRef(null) };
   const close = () => { const k = asking; setAsking(null); openers[k]?.current?.focus(); };
@@ -115,7 +126,7 @@ function TopBar({ inGame, canPause, canChat, isHost, meAway, awayLeft }) {
     },
     away: {
       title: 'Yerini bota bırakmak istiyor musun?',
-      text: `En fazla 5 dakika boyunca senin yerine bot oynar. İstediğin zaman geri dönebilirsin. Bu elde kalan hakkın: ${awayLeft}.`,
+      text: 'Bu el bitene kadar senin yerine bot oynar. İstediğin zaman geri dönebilir, istediğin kadar tekrar bırakabilirsin.',
       confirm: 'Bota bırak', cancel: 'Vazgeç', tone: 'primary',
       onConfirm: () => { send({ t: 'away' }); setAsking(null); },
     },
@@ -129,8 +140,17 @@ function TopBar({ inGame, canPause, canChat, isHost, meAway, awayLeft }) {
   return (
     <header className="topbar">
       <span className="brand small">OKEY ULTRA PRO<span className="plus">+</span></span>
-      <SoundButton />
       {canChat && <ChatButton />}
+      {inGame && (
+        <button ref={burger} type="button" className="icon-btn burger" onClick={() => setOpen((o) => !o)}
+          aria-label="Menü" aria-expanded={open} aria-controls="oyun-menu">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round">
+            <path d={open ? 'M6 6l12 12M18 6L6 18' : 'M4 7h16M4 12h16M4 17h16'} />
+          </svg>
+        </button>
+      )}
+      <div ref={panel} id="oyun-menu" className={`top-actions${open ? ' open' : ''}`} onClick={() => setOpen(false)}>
+      <SoundButton />
       <AnimatePresence initial={false}>
         {inGame && (meAway ? (
           <motion.button key="geri" ref={openers.away} type="button" className="icon-btn back-btn" onClick={() => send({ t: 'back' })}
@@ -142,8 +162,8 @@ function TopBar({ inGame, canPause, canChat, isHost, meAway, awayLeft }) {
             </svg>
           </motion.button>
         ) : (
-          <motion.button key="bot" ref={openers.away} type="button" className="icon-btn away" disabled={awayLeft <= 0} onClick={() => setAsking('away')}
-            aria-label="Yerini bota bırak" title={awayLeft > 0 ? `Yerini bota bırak (kalan hak: ${awayLeft})` : 'Bu elde bota bırakma hakkın kalmadı'}
+          <motion.button key="bot" ref={openers.away} type="button" className="icon-btn away" onClick={() => setAsking('away')}
+            aria-label="Yerini bota bırak" title="Yerini bota bırak"
             initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.6 }} transition={SPRING}>
             <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="4" y="8" width="16" height="12" rx="3" />
@@ -187,6 +207,8 @@ function TopBar({ inGame, canPause, canChat, isHost, meAway, awayLeft }) {
           <path d="M11 12h9M17 8.5l3.5 3.5-3.5 3.5" />
         </svg>
       </button>
+      <ProfileButton />
+      </div>
       <AnimatePresence>
         {asking && <ConfirmDialog key={asking} {...dialogs[asking]} onClose={close} />}
       </AnimatePresence>
@@ -378,7 +400,7 @@ function SeatRow({ s, i }) {
           initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} transition={SOFT}>
           {seat ? (
             <>
-              <Avatar name={seat.name} seat={i} />
+              <Avatar name={seat.name} seat={i} pic={seat.pic} />
               <span className="seat-name">{seat.name}</span>
               {i === s.you && <span className="chip">Sen</span>}
               {esli(s) && s.you >= 0 && i !== s.you && i % 2 === s.you % 2 && <span className="chip partner">Eşin</span>}
@@ -590,6 +612,7 @@ function useGameSounds(s, myTurn, secondsLeft) {
 }
 
 function Game({ s }) {
+  useEffect(() => { if (s.phase === 'handEnd' || s.phase === 'gameOver') recordHand(s); }, [s.phase, s.handNo]);
   const g = s.game;
   const me = s.you;
   const okey = g.okey;
@@ -611,8 +634,6 @@ function Game({ s }) {
   const secondsLeft = useCountdown(g.remainingMs, g.last?.seq ?? g.turn);
   const meSeat = me >= 0 ? s.seats[me] : null;
   const meAway = !!meSeat?.away;
-  const awayLeft = meSeat?.awayLeft ?? 0;
-  const awaySeconds = useCountdown(meAway ? meSeat?.awayMs : null, `${s.handNo}-${meAway}`);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const takeTop = g.takeFrom != null ? s.seats[g.takeFrom]?.discards.at(-1) : null;
   const deckRef = useRef(null);
@@ -775,8 +796,15 @@ function Game({ s }) {
   return (
     <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDrag(null)}>
       <main className="game" onContextMenu={(e) => e.preventDefault()}>
-        <TopBar inGame canPause={playing && me >= 0 && !s.paused} canChat={me >= 0} isHost={s.isHost} meAway={meAway} awayLeft={awayLeft} />
+        <TopBar inGame canPause={playing && me >= 0 && !s.paused} canChat={me >= 0} isHost={s.isHost} meAway={meAway} />
         <AnimatePresence>{s.paused && <PauseVeil key="dur" s={s} />}</AnimatePresence>
+        <div className="turn-phone" role="status">
+          <svg viewBox="0 0 64 64" width="88" height="88" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="8" y="30" width="48" height="26" rx="5" /><path d="M20 20a16 16 0 0 1 25-3M45 8v9h-9" />
+          </svg>
+          <h2>Telefonunu yan çevir</h2>
+          <p>Okey yatay ekranda oynanır. Ekran dönmüyorsa telefonunun döndürme kilidini kapat.</p>
+        </div>
         <div className="play-area" inert={!!s.paused}>
         <div className="felt" ref={feltRef}>
           {s.seats.map((seat, i) => seat && (
@@ -848,7 +876,7 @@ function Game({ s }) {
               {playing && meAway && (
                 <motion.div className="away-overlay" role="status" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                   <div className="away-bar">
-                    <span>Yerine bot oynuyor{awaySeconds != null ? ` (${Math.floor(awaySeconds / 60)}:${String(awaySeconds % 60).padStart(2, '0')})` : ''}</span>
+                    <span>Yerine bot oynuyor</span>
                     <button type="button" className="bubble-btn small teal" onClick={() => send({ t: 'back' })}>Geri dön</button>
                   </div>
                 </motion.div>
@@ -904,6 +932,8 @@ function RackTile({ tile, okey, handNo, selected, hidden, bad, instant, arrived,
   const [dealt] = useState(dealDelay);
   const wrap = useRef(null);
   const isOkey = isJoker(tile, okey);
+  const press = useRef(null); // dokunmatikte uzun basma
+  const held = useRef(false);
 
   // Dağıtım: taş ortadaki destenin üstünden kalkıp ıstakadaki yerine uçar, sırası gelince.
   useLayoutEffect(() => {
@@ -943,8 +973,20 @@ function RackTile({ tile, okey, handNo, selected, hidden, bad, instant, arrived,
         className={`tile${selected ? ' selected' : ''}${bad ? ' bad-meld' : ''}${isOkey ? ' flippable' : ''}`}
         aria-pressed={selected}
         aria-label={tileLabel(tile, okey)}
-        onClick={(e) => (isOkey && e.detail > 0 ? onFlip() : onClick())}
+        onClick={(e) => { if (held.current) held.current = false; else if (isOkey && e.detail > 0) onFlip(); else onClick(); }}
         onContextMenu={(e) => { e.preventDefault(); onMenu(e); }}
+        onPointerDown={(e) => {
+          listeners?.onPointerDown?.(e);
+          held.current = false;
+          if (e.pointerType !== 'touch') return;
+          // iPhone uzun basmada contextmenu göndermez: menüyü kendimiz açarız.
+          const at = { currentTarget: e.currentTarget, clientX: e.clientX, clientY: e.clientY };
+          clearTimeout(press.current?.timer);
+          press.current = { ...at, timer: setTimeout(() => { held.current = true; onMenu(at); }, 500) };
+        }}
+        onPointerMove={(e) => { const p = press.current; if (p && Math.hypot(e.clientX - p.clientX, e.clientY - p.clientY) > 5) clearTimeout(p.timer); }}
+        onPointerUp={() => clearTimeout(press.current?.timer)}
+        onPointerCancel={() => clearTimeout(press.current?.timer)}
       >
         <TileFace tile={tile} okey={okey} />
         {isOkey && <TileBack />}
@@ -1070,7 +1112,7 @@ function PlayerCard({ seat, idx, pos, active, you, partner, taunt, okey, remaini
       </AnimatePresence>
       <div className="player-card">
         <div className="player-row">
-          <Avatar name={seat.name} seat={idx} />
+          <Avatar name={seat.name} seat={idx} pic={seat.pic} />
           <div className="player-info">
             <span className="player-name">{seat.name}</span>
             {(partner || statusTag || seat.isHost) && (

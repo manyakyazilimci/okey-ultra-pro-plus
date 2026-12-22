@@ -1,6 +1,6 @@
 import { randomInt, randomBytes } from 'node:crypto';
 import { CHATS } from '../shared/chat.js';
-import { createTiles, okeyOf, isJoker, winType, penaltyFor, bestDiscard, shouldTakeDiscard } from '../shared/okey.js';
+import { createTiles, okeyOf, isJoker, winType, penaltyFor, handScore, bestDiscard, shouldTakeDiscard } from '../shared/okey.js';
 
 export const START_POINTS = 20;
 const RECONNECT_MS = 15_000;
@@ -8,10 +8,9 @@ const BOT_DELAY_MS = 1100;
 const NEXT_HAND_MS = 6000; // bitiş animasyonu (~2 sn) + kısa bir sonuç ekranı
 const EMPTY_ROOM_MS = 10 * 60_000;
 const PAUSE_MS = 5 * 60_000;
-const AWAY_MS = 5 * 60_000; // yerini bota bırakma süresi
-const AWAY_PER_HAND = 3;
 const RESTORE_GRACE_MS = 60_000; // güncellemeden sonra oyunculara geri dönmeleri için tanınan süre (1 dk)
 export const DEFAULT_TURN_SECONDS = 20;
+const DEAL_TRIES = 20;
 const TAUNT_GAP_MS = 4000;
 // Kışkırt: okeyini gösteren oyuncunun balonunda rastgele biri çıkar. Metin serbest değil, buradan seçilir.
 export const TAUNTS = [
@@ -81,9 +80,18 @@ export class Room {
     this.clear('cleanup');
     if (!this.host || this.seatOf(this.host) < 0) this.host = player.token;
     this.sockets.set(player.token, player.ws);
+    if ((seat.pic?.data ?? '') !== (player.photo ?? '')) this.setPhoto(i, player.photo);
+    for (const s of this.seats) if (s?.pic && player.ws.readyState === 1) player.ws.send(JSON.stringify({ t: 'photo', ...s.pic }));
     // Bot yerine geri dönen oyuncunun sırasıysa süre ona yeniden başlasın.
     if (this.phase === 'playing' && this.hand.turn === i) this.scheduleTurn();
     return i;
+  }
+
+  // Fotoğraf masadakilere bir kez, ayrı mesajla gider; oyun durumunda yalnızca kısa kimliği taşınır.
+  setPhoto(i, data) {
+    this.seats[i].pic = data ? { id: randomBytes(4).toString('hex'), data } : null;
+    if (!data) return;
+    for (const ws of this.sockets.values()) if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'photo', ...this.seats[i].pic }));
   }
 
   disconnect(token, ws) {
@@ -194,16 +202,24 @@ export class Room {
   prevSeat(i) { const a = this.active(); return a[(a.indexOf(i) - 1 + a.length) % a.length]; }
 
   dealHand() {
-    for (const s of this.seats) if (s) s.awayCount = 0;
-    const deck = shuffle(createTiles());
-    const gi = deck.findIndex((t) => !t.fake);
-    const [gosterge] = deck.splice(gi, 1);
+    for (const i of this.active()) this.comeBack(i); // bota bırakma en çok el sonuna kadar sürer
+    this.tiles ??= createTiles(); // 106 taş oyun başında bir kez üretilir, her el aynı taşlar karıştırılır
     const a = this.active();
     this.starter = this.starter < 0 ? a[randomInt(a.length)] : this.nextSeat(this.starter);
-    const hands = [[], [], [], []];
-    for (const i of a) hands[i] = deck.splice(0, i === this.starter ? 15 : 14);
+    // Birkaç karıştırma arasından en zayıf eli en iyi olan dağıtılır: kimseye persiz el düşmesin, kural herkese aynı.
+    let best = null;
+    for (let k = 0; k < DEAL_TRIES; k++) {
+      const deck = shuffle([...this.tiles]);
+      const [gosterge] = deck.splice(deck.findIndex((t) => !t.fake), 1);
+      const okey = okeyOf(gosterge);
+      const hands = [[], [], [], []];
+      for (const i of a) hands[i] = deck.splice(0, i === this.starter ? 15 : 14);
+      const worst = Math.min(...a.map((i) => handScore(hands[i].slice(0, 14), okey)));
+      if (!best || worst > best.worst) best = { deck, gosterge, okey, hands, worst };
+    }
+    const { deck, gosterge, okey, hands } = best;
     this.hand = {
-      deck, gosterge, okey: okeyOf(gosterge), hands,
+      deck, gosterge, okey, hands,
       discards: [[], [], [], []],
       turn: this.starter, step: 'discard',
       played: new Set(), shown: null, deadline: null, taunt: null,
@@ -265,18 +281,14 @@ export class Room {
     h.taunt = { seat: i, tile, text: TAUNTS[randomInt(TAUNTS.length)], seq: ++this.seq };
   }
 
-  // ---- yerini bota bırakma: en fazla 5 dk, bir elde en fazla 3 kez; istediğinde geri döner ----
+  // ---- yerini bota bırakma: el sonuna kadar, sayı sınırı yok; istediğinde geri döner ----
   goAway(token) {
     const i = this.seatOf(token);
     const seat = this.seats[i];
     if (i < 0 || this.phase !== 'playing') throw new GameError('OKEY-OYN-008', 'Şu an yerini bota bırakamazsın.');
     if (seat.away) throw new GameError('OKEY-OYN-008', 'Yerin zaten botta.');
-    if ((seat.awayCount ?? 0) >= AWAY_PER_HAND) throw new GameError('OKEY-OYN-008', 'Bu elde yerini en fazla 3 kez bota bırakabilirsin.');
     seat.away = true;
-    seat.awayCount = (seat.awayCount ?? 0) + 1;
-    seat.awayUntil = Date.now() + AWAY_MS;
     seat.takeover = true;
-    this.later(`away:${i}`, AWAY_MS, () => { this.comeBack(i); this.broadcast(); });
     if (this.hand.turn === i) this.scheduleTurn();
   }
 
@@ -284,9 +296,7 @@ export class Room {
     const seat = this.seats[i];
     if (!seat?.away) return;
     seat.away = false;
-    seat.awayUntil = null;
     seat.takeover = !seat.connected; // bağlantısı kopmuşsa bot oynamaya devam eder
-    this.clear(`away:${i}`);
     if (this.phase === 'playing' && this.hand.turn === i) this.scheduleTurn();
   }
 
@@ -298,7 +308,7 @@ export class Room {
     this.phase = 'lobby';
     this.hand = null;
     this.paused = null;
-    for (const s of this.seats) if (s) { s.points = START_POINTS; s.away = false; s.awayCount = 0; s.takeover = !s.bot && !s.connected; }
+    for (const s of this.seats) if (s) { s.points = START_POINTS; s.away = false; s.takeover = !s.bot && !s.connected; }
   }
 
   // Hazır cümleyle sohbet: balon Kışkırt'la aynı yerde çıkar (taşsız). Arka arkaya yazılamaz.
@@ -393,7 +403,7 @@ export class Room {
     const h = this.hand;
     return {
       code: this.code, turnSeconds: this.turnSeconds, mode: this.mode, host: this.host,
-      seats: this.seats, phase: this.phase, handNo: this.handNo, starter: this.starter, seq: this.seq,
+      seats: this.seats.map((s) => s && { ...s, pic: null }), phase: this.phase, handNo: this.handNo, starter: this.starter, seq: this.seq,
       paused: this.paused, nextAt: this.nextAt ?? null,
       hand: h && { ...h, played: [...h.played] },
     };
@@ -408,14 +418,6 @@ export class Room {
     for (const [i, seat] of room.seats.entries()) {
       if (!seat || seat.bot) continue;
       seat.connected = false;
-      if (seat.away) {
-        const left = seat.awayUntil ? seat.awayUntil - (d.savedAt ?? now) : 0;
-        if (left <= 0) room.comeBack(i);
-        else {
-          seat.awayUntil = now + left;
-          room.later(`away:${i}`, left, () => { room.comeBack(i); room.broadcast(); });
-        }
-      }
       room.later(`reconnect:${i}`, RESTORE_GRACE_MS, () => {
         if (room.phase === 'lobby') room.removeSeat(i);
         else seat.takeover = true;
@@ -509,9 +511,8 @@ export class Room {
       you: me,
       handNo: this.handNo,
       seats: this.seats.map((s, i) => s && {
-        name: s.name, bot: s.bot, takeover: s.takeover, connected: s.connected, points: s.points,
-        away: !!s.away, awayLeft: s.away ? AWAY_PER_HAND - (s.awayCount ?? 0) : AWAY_PER_HAND - (s.awayCount ?? 0),
-        awayMs: s.away && s.awayUntil ? Math.max(0, s.awayUntil - Date.now()) : null,
+        name: s.name, pic: s.pic?.id ?? null, bot: s.bot, takeover: s.takeover, connected: s.connected, points: s.points,
+        away: !!s.away,
         isHost: s.token !== null && s.token === this.host,
         tileCount: h ? h.hands[i].length : 0,
         discards: h ? h.discards[i] : [],

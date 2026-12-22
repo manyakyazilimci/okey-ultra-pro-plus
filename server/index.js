@@ -49,6 +49,25 @@ function cleanName(raw) {
   return /^[\p{L}\p{N} ._-]{2,20}$/u.test(name) ? name : null;
 }
 
+// Profil fotoğrafı: yalnızca küçük JPEG, base64. Diske yazılmaz.
+const PHOTO_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+const validPhoto = (p) => p === '' || (typeof p === 'string' && p.length <= 16_000 && PHOTO_RE.test(p));
+
+// Ad ve fotoğraf 10 dakikada bir değişir. Kayıt bellekte, oturum anahtarına bağlı.
+// shortcut: sunucu yeniden başlayınca süre sıfırlanır, üyelik gelirse veritabanına taşınmalı.
+const PROFILE_MS = 10 * 60_000;
+const profiles = new Map(); // token -> { name, photo, nameAt, photoAt, conns }
+function changeProfile(p, key, value) {
+  if (p[key] === value) return true;
+  if (Date.now() - p[`${key}At`] < PROFILE_MS) return false;
+  p[key] = value;
+  p[`${key}At`] = Date.now();
+  return true;
+}
+setInterval(() => {
+  for (const [t, p] of profiles) if (!p.conns && Date.now() - Math.max(p.nameAt, p.photoAt) >= PROFILE_MS) profiles.delete(t);
+}, 60_000).unref();
+
 const server = http.createServer((req, res) => {
   if (req.url === '/api/saglik') {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -58,7 +77,7 @@ const server = http.createServer((req, res) => {
   res.end(JSON.stringify({ kod: 'OKEY-ERR-404', mesaj: 'Bulunamadı.' }));
 });
 
-const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 20_000 });
 
 server.on('upgrade', (req, socket, head) => {
   if (new URL(req.url, 'http://x').pathname !== '/ws' || !ORIGINS.includes(req.headers.origin)) {
@@ -69,7 +88,7 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 wss.on('connection', (ws) => {
-  const me = { ws, token: null, name: null, room: null };
+  const me = { ws, token: null, name: null, photo: '', profile: null, room: null };
   let budget = 20;
   const refill = setInterval(() => { budget = Math.min(20, budget + 10); }, 1000);
   const alive = setInterval(() => ws.ping(), 25_000);
@@ -93,6 +112,7 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     clearInterval(refill);
     clearInterval(alive);
+    if (me.profile) me.profile.conns--;
     if (me.room) { me.room.disconnect(me.token, ws); me.room.broadcast(); }
   });
 
@@ -100,9 +120,20 @@ wss.on('connection', (ws) => {
     if (msg.t === 'hello') {
       const name = cleanName(msg.name);
       if (!name) throw new GameError('OKEY-VAL-001', 'Takma ad 2-20 karakter olmalı; harf, rakam, boşluk, nokta, tire ve alt çizgi kullanılabilir.');
-      me.name = name;
       me.token = TOKEN_RE.test(msg.token) ? msg.token : randomBytes(16).toString('hex');
-      return send({ t: 'welcome', token: me.token, name, build: BUILD });
+      const photo = validPhoto(msg.photo) ? msg.photo : '';
+      let p = profiles.get(me.token);
+      if (!p) profiles.set(me.token, p = { name, photo, nameAt: 0, photoAt: 0, conns: 0 });
+      else { changeProfile(p, 'name', name); changeProfile(p, 'photo', photo); }
+      if (me.profile !== p) {
+        if (me.profile) me.profile.conns--;
+        p.conns++;
+        me.profile = p;
+      }
+      me.name = p.name;
+      me.photo = p.photo;
+      // Süresi dolmadan değişen fotoğraf kabul edilmediyse sayfaya eskisi geri yollanır.
+      return send({ t: 'welcome', token: me.token, name: p.name, photo: p.photo === photo ? undefined : p.photo, build: BUILD });
     }
     if (!me.token) throw new GameError('OKEY-VAL-003', 'Önce takma ad girin.');
 
@@ -121,6 +152,19 @@ wss.on('connection', (ws) => {
       me.room = room;
       send({ t: 'joined', code: room.code });
       return room.broadcast();
+    }
+    if (msg.t === 'profile') {
+      const key = msg.photo === undefined ? 'name' : 'photo';
+      const value = key === 'name' ? cleanName(msg.name) : msg.photo;
+      if (key === 'name' ? !value : !validPhoto(value)) throw new GameError('OKEY-PRF-002', key === 'name' ? 'Takma ad 2-20 karakter olmalı.' : 'Bu fotoğraf kullanılamıyor. Başka bir tane dene.');
+      if (!changeProfile(me.profile, key, value)) throw new GameError('OKEY-PRF-001', `${key === 'name' ? 'Takma adını' : 'Fotoğrafını'} 10 dakikada bir değiştirebilirsin.`);
+      me[key] = value;
+      send({ t: 'profile', [key]: value });
+      const i = me.room?.seatOf(me.token) ?? -1;
+      if (i < 0) return;
+      if (key === 'name') me.room.seats[i].name = value;
+      else me.room.setPhoto(i, value);
+      return me.room.broadcast();
     }
     if (msg.t === 'leave') { leaveRoom(); return send({ t: 'left' }); }
 
